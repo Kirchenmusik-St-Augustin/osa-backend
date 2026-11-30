@@ -43,7 +43,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
 # requirements.txt copy is needed here.
 COPY requirements-dev.lock ./
 RUN pip install --no-cache-dir --require-hashes -r requirements-dev.lock
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+# The dev container bind-mounts the source tree onto /app, which is also its
+# working directory. Without its own HOME, every tool run inside it (pip,
+# pip-audit, pyright, uv) writes its caches into the source tree (.cache/,
+# .local/), and .local/lib/pythonX.Y/site-packages is then imported as the
+# user site -- shadowing the lock-pinned packages installed above with
+# whatever a past `pip install --user` left behind. /tmp lives in the
+# container's own writable layer and disappears with the container.
+ENV HOME=/tmp
+# --reload-dir app: watch only the application package, not the whole mounted
+# tree (.git, caches, tests, coverage output), which is orders of magnitude
+# larger and never needs a reload. main.py sits outside it and changes rarely;
+# restart the container after editing it.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "app"]
 
 FROM base AS prod
 RUN groupadd --gid 1000 app && useradd --uid 1000 --gid app --no-create-home app
