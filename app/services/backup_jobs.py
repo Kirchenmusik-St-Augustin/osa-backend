@@ -22,14 +22,27 @@ overall success, see below).
 """
 
 import logging
+import smtplib
 from datetime import UTC, datetime
 
+from app.services.alert_service import send_job_failure_alert
 from app.services.backup_service import BackupError, cleanup_old_backups, run_backup
 from app.services.job_run_service import record_job_run
 
 logger = logging.getLogger(__name__)
 
 _JOB_ID = "backup_koofr"
+
+
+def _alert(reason: str) -> None:
+    """Mails the failure of the nightly backup; nobody reads the run history
+    unprompted. Only the scheduled run alarms: whoever starts a manual backup
+    sees its outcome on the scheduler page right away."""
+    try:
+        send_job_failure_alert(_JOB_ID, reason)
+    # RuntimeError: SMTP unconfigured or the server offers no STARTTLS.
+    except smtplib.SMTPException, OSError, RuntimeError:
+        logger.exception("The alarm about the failed backup could not be sent.")
 
 
 def job_backup_koofr() -> None:
@@ -40,6 +53,7 @@ def job_backup_koofr() -> None:
     except BackupError as exc:
         logger.exception("Scheduled Koofr backup failed.")
         record_job_run(_JOB_ID, started_at, status="failure", output=str(exc))
+        _alert(str(exc))
         return
 
     logger.info("Scheduled Koofr backup succeeded: %s", backup_name)

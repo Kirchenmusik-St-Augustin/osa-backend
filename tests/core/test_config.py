@@ -541,3 +541,31 @@ def test_both_smtp_credentials_are_accepted(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("SMTP_PASSWORD", "smtp-secret")
 
     assert Settings().smtp_user == "mailer"
+
+
+def test_alarms_go_to_the_disposition_mailbox_by_default(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _base_env(monkeypatch)
+    monkeypatch.delenv("ALERT_EMAIL", raising=False)
+
+    assert Settings().alert_email_list == ["einteilung@hochamt.at"]
+
+
+def test_alert_email_takes_several_addresses(monkeypatch: pytest.MonkeyPatch):
+    _base_env(monkeypatch)
+    monkeypatch.setenv("ALERT_EMAIL", " a@example.test, ,b@example.test ")
+
+    assert Settings().alert_email_list == ["a@example.test", "b@example.test"]
+
+
+def test_alert_email_without_an_address_exits(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    _base_env(monkeypatch)
+    monkeypatch.setenv("ALERT_EMAIL", " , ")
+
+    with pytest.raises(SystemExit):
+        Settings()
+
+    assert "ALERT_EMAIL contains no address" in capsys.readouterr().err

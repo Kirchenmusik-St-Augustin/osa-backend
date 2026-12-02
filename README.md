@@ -195,6 +195,24 @@ while that job is still queued or running, and the outcome appears as the
 job's last run on the scheduler page and as a `[triggered]` line in the
 `arq.worker` log.
 
+### Alarms
+
+A failed job mails `ALERT_EMAIL` (Tier 2, comma-separated, default
+`einteilung@hochamt.at`): the subject names the stage and the job, the body
+the end of its output (`app/services/alert_service.py`, template
+`job_failure.html`). Two sources:
+
+- `backup_koofr` mails when the scheduled backup fails. A manual backup
+  does not: whoever started it sees the outcome on the scheduler page.
+- The host jobs of `osa-deploy` (statistics, website mirror, image updates
+  and cleanup) start the `job-alarm@` unit when they fail, which pipes the
+  unit's journal into `scripts/send_job_alert.py` in the worker container.
+  The unit sends at most one mail per job every six hours.
+
+Alarms ignore the mail kill switch, which guards against mass mailings,
+while an alarm matters most when something has gone wrong. They are still
+logged in `sent_emails` and counted like any other mail.
+
 ## Scripts
 
 Operational scripts, run manually, from the repo root inside the running
@@ -205,6 +223,7 @@ the worker only, the web container stops with `KOOFR_USER is not set`:
 |---|---|
 | `scripts/backup_db.py` | Manually trigger a Koofr backup (`--list`, `--cleanup`, `--cleanup --dry-run`) |
 | `scripts/restore_db.py` | Restore the DB from a Koofr backup (`--list`, `--backup-name NAME`, `--force`) |
+| `scripts/send_job_alert.py` | Mail an alarm about a failed job to `ALERT_EMAIL`; reads the job's output from standard input (`--job NAME`). Run by the hosts' `job-alarm@` unit, see [Alarms](#alarms) |
 | `scripts/check_router_soc.py` | Router/service separation-of-concerns pre-commit check |
 
 ```bash

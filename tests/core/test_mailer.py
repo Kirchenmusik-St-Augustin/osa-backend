@@ -720,3 +720,58 @@ class TestStoredBodiesOmitOneTimeLinks:
         assert "SECRET" not in link_bearing
         assert "[Link entfernt]" in link_bearing
         assert other == html
+
+
+def test_job_failure_alert_names_stage_and_job_and_escapes_the_output(
+    db_session, monkeypatch: pytest.MonkeyPatch
+):
+    _make_smtp_settings(monkeypatch)
+    fixed_local = datetime(2026, 11, 30, 0, 5)  # noqa: DTZ001 -- naive Vienna wall-clock
+    monkeypatch.setattr(mailer, "local_now", lambda: fixed_local)
+
+    with patch("app.core.mailer._send_message") as mock_send:
+        mailer.send_job_failure_alert(
+            ["ops@example.test"],
+            stage="production",
+            job="augustiner-stats-filter.service",
+            details="<b>killed</b> by the OOM killer",
+        )
+
+    assert mock_send.call_args.args[1] == ["ops@example.test"]
+    row = (
+        db_session.query(SentEmail)
+        .filter(SentEmail.template_key == "job-failure")
+        .one()
+    )
+    assert row.subject == (
+        "[OSA production] Job fehlgeschlagen: augustiner-stats-filter.service "
+        "(2026-11-30 00:05)"
+    )
+    assert "30. 11. 2026, 00:05" in row.body
+    assert "&lt;b&gt;killed&lt;/b&gt; by the OOM killer" in row.body
+
+
+def test_job_failure_alert_is_sent_despite_the_kill_switch(
+    db_session, monkeypatch: pytest.MonkeyPatch
+):
+    """The switch guards against mass mailings; an alarm is rare and is
+    needed most when something has gone wrong. It is still logged."""
+    _make_smtp_settings(monkeypatch)
+    monkeypatch.setenv("MAIL_KILL_SWITCH_THRESHOLD", "1")
+    db_session.add(
+        sent_email(to="preexisting@example.test", created_at=datetime.now(UTC))
+    )
+    db_session.commit()
+
+    with patch("app.core.mailer._send_message") as mock_send:
+        mailer.send_job_failure_alert(
+            ["ops@example.test"], stage="qa", job="backup_koofr", details="x"
+        )
+
+    mock_send.assert_called_once()
+    assert (
+        db_session.query(SentEmail)
+        .filter(SentEmail.template_key == "job-failure")
+        .count()
+        == 1
+    )
