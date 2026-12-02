@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+from email.utils import format_datetime, make_msgid
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urljoin
@@ -24,7 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings, require_setting
-from app.core.datetime_utils import local_now
+from app.core.datetime_utils import get_app_timezone, local_now
 from app.db.database import SessionLocal
 from app.db.models.sent_email import SentEmail
 from app.schemas.performance import BookingStatus
@@ -130,6 +131,20 @@ def _build_from_header() -> tuple[str, str]:
         settings.smtp_from_email,
         f'"{settings.smtp_from_name}" <{settings.smtp_from_email}>',
     )
+
+
+def _add_identity_headers(msg: MIMEMultipart) -> None:
+    """Date and Message-ID, set here rather than left to the relay.
+
+    Spam filters count a mail without them against it, and a Message-ID of
+    our own tells a mail delivered twice from one sent twice. The id carries
+    the domain of the sender address: make_msgid's default, the host name,
+    would be the container's internal name. The date is in the app's time
+    zone with its offset, since the container itself runs in UTC.
+    """
+    domain = get_settings().smtp_from_email.rpartition("@")[2]
+    msg["Date"] = format_datetime(datetime.now(get_app_timezone()))
+    msg["Message-ID"] = make_msgid(domain=domain)
 
 
 def _login_if_configured(server: smtplib.SMTP) -> None:
@@ -271,6 +286,7 @@ def _send_templated_email(
     # recipient's address to another (data protection).
     msg["To"] = from_header if use_bcc else to_str
     msg["Reply-To"] = f'"{settings.smtp_from_name}" <{settings.mail_disponent}>'
+    _add_identity_headers(msg)
     msg.attach(MIMEText(html_content, "html", "utf-8"))
 
     _send_message(msg, to_emails)
