@@ -1,7 +1,9 @@
 import ssl
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from jinja2 import Template
@@ -775,3 +777,24 @@ def test_job_failure_alert_is_sent_despite_the_kill_switch(
         .count()
         == 1
     )
+
+
+def test_every_mail_has_its_own_message_id_and_a_local_date(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _make_smtp_settings(monkeypatch)
+    monkeypatch.setenv("SMTP_FROM_EMAIL", "no-reply@example.test")
+
+    with patch("app.core.mailer._send_message") as mock_send:
+        mailer.send_verification_email("a@example.test", "https://x.test/verify")
+        mailer.send_verification_email("a@example.test", "https://x.test/verify")
+
+    first, second = (call.args[0] for call in mock_send.call_args_list)
+    assert first["Message-ID"] != second["Message-ID"]
+    for msg in (first, second):
+        assert msg["Message-ID"].startswith("<")
+        assert msg["Message-ID"].endswith("@example.test>")
+        sent_at = parsedate_to_datetime(msg["Date"])
+        assert abs(datetime.now(UTC) - sent_at) < timedelta(minutes=1)
+        vienna = sent_at.astimezone(ZoneInfo("Europe/Vienna"))
+        assert sent_at.utcoffset() == vienna.utcoffset()
