@@ -1,4 +1,5 @@
 import logging
+import smtplib
 from unittest.mock import Mock
 
 import pytest
@@ -15,6 +16,13 @@ def mock_record_job_run(monkeypatch: pytest.MonkeyPatch) -> Mock:
     otherwise pure unit-test file."""
     mock = Mock()
     monkeypatch.setattr(backup_jobs, "record_job_run", mock)
+    return mock
+
+
+@pytest.fixture(autouse=True)
+def mock_alert(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    mock = Mock()
+    monkeypatch.setattr(backup_jobs, "send_job_failure_alert", mock)
     return mock
 
 
@@ -91,6 +99,45 @@ class TestJobBackupKoofr:
             "status": "failure",
             "output": "upload failed",
         }
+
+    def test_backup_failure_mails_an_alarm(
+        self, monkeypatch: pytest.MonkeyPatch, mock_alert: Mock
+    ):
+        def failing_backup() -> str:
+            msg = "upload failed"
+            raise BackupError(msg)
+
+        monkeypatch.setattr(backup_jobs, "run_backup", failing_backup)
+
+        backup_jobs.job_backup_koofr()
+
+        mock_alert.assert_called_once_with("backup_koofr", "upload failed")
+
+    @pytest.mark.parametrize(
+        "error",
+        [smtplib.SMTPServerDisconnected("gone"), OSError("down"), RuntimeError("x")],
+        ids=["smtp", "network", "unconfigured"],
+    )
+    def test_an_alarm_that_cannot_be_sent_is_logged_not_raised(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        mock_alert: Mock,
+        mock_record_job_run: Mock,
+        error: Exception,
+    ):
+        def failing_backup() -> str:
+            msg = "upload failed"
+            raise BackupError(msg)
+
+        monkeypatch.setattr(backup_jobs, "run_backup", failing_backup)
+        mock_alert.side_effect = error
+
+        with caplog.at_level(logging.ERROR):
+            backup_jobs.job_backup_koofr()
+
+        assert "alarm about the failed backup could not be sent" in caplog.text
+        assert mock_record_job_run.call_args.kwargs["status"] == "failure"
 
     def test_cleanup_failure_still_counts_backup_as_successful(
         self,
@@ -170,3 +217,34 @@ class TestJobManualBackupKoofr:
             "status": "failure",
             "output": "Koofr upload failed",
         }
+
+
+class TestAlarmScope:
+    def test_a_successful_backup_with_a_failed_cleanup_mails_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, mock_alert: Mock
+    ):
+        def failing_cleanup() -> list[str]:
+            msg = "delete failed"
+            raise BackupError(msg)
+
+        monkeypatch.setattr(backup_jobs, "run_backup", lambda: "archive.dump")
+        monkeypatch.setattr(backup_jobs, "cleanup_old_backups", failing_cleanup)
+
+        backup_jobs.job_backup_koofr()
+
+        mock_alert.assert_not_called()
+
+    def test_a_failed_manual_backup_mails_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, mock_alert: Mock
+    ):
+        """Whoever starts it sees the outcome on the scheduler page."""
+
+        def failing_backup(**_kwargs: object) -> str:
+            msg = "upload failed"
+            raise BackupError(msg)
+
+        monkeypatch.setattr(backup_jobs, "run_backup", failing_backup)
+
+        backup_jobs.job_manual_backup_koofr()
+
+        mock_alert.assert_not_called()

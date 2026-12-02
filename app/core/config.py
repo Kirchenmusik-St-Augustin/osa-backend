@@ -144,6 +144,12 @@ class Settings(BaseSettings):
     mail_disponent: str = Field(
         default="einteilung@hochamt.at", validation_alias="MAIL_DISPONENT"
     )
+    # Operating alarms: a failed backup or a failed job on the host (see
+    # app.services.alert_service). Comma-separated; by default the mailbox
+    # that is read every day anyway.
+    alert_email: str = Field(
+        default="einteilung@hochamt.at", validation_alias="ALERT_EMAIL"
+    )
     mail_kill_switch_period_days: int = Field(
         default=30, ge=1, validation_alias="MAIL_KILL_SWITCH_PERIOD_DAYS"
     )
@@ -250,6 +256,8 @@ class Settings(BaseSettings):
             and not self.valkey_password
         ):
             _fail("VALKEY_PASSWORD is required on qa and production.")
+        if not self.alert_email_list:
+            _fail("ALERT_EMAIL contains no address.")
         if (self.smtp_user is None) != (self.smtp_password is None):
             _fail(
                 "SMTP_USER and SMTP_PASSWORD must be set together or both left "
@@ -263,6 +271,14 @@ class Settings(BaseSettings):
             origin.strip()
             for origin in (self.cors_origins or "").split(",")
             if origin.strip()
+        ]
+
+    @property
+    def alert_email_list(self) -> list[str]:
+        return [
+            address.strip()
+            for address in self.alert_email.split(",")
+            if address.strip()
         ]
 
 

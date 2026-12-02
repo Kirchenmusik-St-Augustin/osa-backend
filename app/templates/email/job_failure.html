@@ -1,0 +1,6 @@
+{% extends "layout.html" %}
+{% block content %}
+<p>Auf der Stage <strong>{{ stage }}</strong> ist der Job <strong>{{ job }}</strong> am {{ when }} fehlgeschlagen.</p>
+<p>Die letzten Meldungen dazu:</p>
+<pre style="font-size: 12px; white-space: pre-wrap;">{{ details }}</pre>
+{% endblock %}

@@ -224,6 +224,14 @@ def _log_sent_email(
         logger.exception("Failed to log sent email (template=%s)", template_key)
 
 
+def _kill_switch_active() -> bool:
+    db = SessionLocal()
+    try:
+        return get_kill_switch_status(db).active
+    finally:
+        db.close()
+
+
 def _send_templated_email(
     to_emails: list[str],
     subject: str,
@@ -231,18 +239,13 @@ def _send_templated_email(
     template_key: str,
     *,
     use_bcc: bool = False,
+    respect_kill_switch: bool = True,
     **context: object,
 ) -> None:
     settings = get_settings()
     to_str = ", ".join(to_emails)
 
-    db = SessionLocal()
-    try:
-        kill_switch_status = get_kill_switch_status(db)
-    finally:
-        db.close()
-
-    if kill_switch_status.active:
+    if respect_kill_switch and _kill_switch_active():
         logger.warning(
             "Mail suppressed by kill switch (>=%d recipients in the last %d days): "
             "template=%s, to=%s",
@@ -464,4 +467,28 @@ def send_user_message_email(
         use_bcc=True,
         sender_name=sender_name,
         message=message,
+    )
+
+
+def send_job_failure_alert(
+    to_emails: list[str], *, stage: str, job: str, details: str
+) -> None:
+    """Tells the operator that a scheduled job failed.
+
+    Ignores the kill switch: the switch guards the monthly quota against
+    mass mailings, while an alarm matters most when something has gone
+    wrong. Alarms are rare (the host sends at most one per job every six
+    hours), and each one is still logged and counted like any other mail.
+    """
+    now = local_now()
+    _send_templated_email(
+        to_emails,
+        f"[OSA {stage}] Job fehlgeschlagen: {job} ({_format_ymd_timestamp(now)})",
+        "job_failure.html",
+        "job-failure",
+        respect_kill_switch=False,
+        stage=stage,
+        job=job,
+        details=details,
+        when=_format_short_datetime(now),
     )
